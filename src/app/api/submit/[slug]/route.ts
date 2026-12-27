@@ -79,37 +79,43 @@ export async function POST(
       );
     }
 
-    // 3. Load the immutable version snapshot this respondent submitted.
+    // 3. Load the latest published version, whose settings decide whether the
+    // form still accepts responses, and the snapshot this respondent submitted.
+    const [latestVersion] = await db
+      .select()
+      .from(formVersions)
+      .where(eq(formVersions.formId, form.id))
+      .orderBy(desc(formVersions.versionNumber))
+      .limit(1);
+
     const submittedVersionId =
       typeof body._formVersionId === "string" ? body._formVersionId : null;
-    const [version] = submittedVersionId
-      ? await db
-          .select()
-          .from(formVersions)
-          .where(and(eq(formVersions.id, submittedVersionId), eq(formVersions.formId, form.id)))
-          .limit(1)
-      : await db
-          .select()
-          .from(formVersions)
-          .where(eq(formVersions.formId, form.id))
-          .orderBy(desc(formVersions.versionNumber))
-          .limit(1);
+    const [version] =
+      !latestVersion || !submittedVersionId || submittedVersionId === latestVersion.id
+        ? [latestVersion]
+        : await db
+            .select()
+            .from(formVersions)
+            .where(and(eq(formVersions.id, submittedVersionId), eq(formVersions.formId, form.id)))
+            .limit(1);
 
-    if (!version) {
+    if (!latestVersion || !version) {
       return NextResponse.json(
         { error: t(locale, "error.versionNotFound") },
         { status: 400 }
       );
     }
 
+    const settings = latestVersion.settings;
+
     // Check response limit
-    if (version.settings?.responseLimit) {
+    if (settings?.responseLimit) {
       const [{ total }] = await db
         .select({ total: count() })
         .from(formResponses)
         .where(eq(formResponses.formId, form.id));
 
-      if (total >= version.settings.responseLimit) {
+      if (total >= settings.responseLimit) {
         return NextResponse.json(
           { error: t(locale, "error.responseLimit") },
           { status: 400 }
@@ -118,8 +124,8 @@ export async function POST(
     }
 
     // Check close date
-    if (version.settings?.closeDate) {
-      const closeDate = new Date(version.settings.closeDate);
+    if (settings?.closeDate) {
+      const closeDate = new Date(settings.closeDate);
       if (new Date() > closeDate) {
         return NextResponse.json(
           { error: t(locale, "error.formClosed") },
@@ -191,14 +197,14 @@ export async function POST(
     }
 
     // 7. Fire notification email (fire-and-forget)
-    if (version.settings?.notificationEmails?.length) {
+    if (settings?.notificationEmails?.length) {
       const fieldValuePairs = visibleFields.map((f) => ({
         label: f.label,
         value: String(body[f.id] ?? ""),
       }));
 
       sendNotificationEmail({
-        to: version.settings.notificationEmails,
+        to: settings.notificationEmails,
         formTitle: version.title,
         responseId: response!.id,
         fieldValues: fieldValuePairs,
@@ -208,8 +214,8 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
-      message: version.settings?.successMessage ?? t(locale, "form.defaultSuccess"),
-      redirectUrl: version.settings?.redirectUrl ?? null,
+      message: settings?.successMessage ?? t(locale, "form.defaultSuccess"),
+      redirectUrl: settings?.redirectUrl ?? null,
     });
   } catch (error) {
     console.error("Form submission error:", error);

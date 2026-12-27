@@ -12,6 +12,21 @@ describe("response CSV export", () => {
     expect(escapeCsvValue("line one\r\nline two")).toBe('"line one\r\nline two"');
   });
 
+  it("keeps text that looks like a formula as text", () => {
+    expect(escapeCsvValue("=1+1")).toBe("'=1+1");
+    expect(escapeCsvValue("+1 555 0100")).toBe("'+1 555 0100");
+    expect(escapeCsvValue("- first item")).toBe("'- first item");
+    expect(escapeCsvValue("@handle")).toBe("'@handle");
+    expect(escapeCsvValue('=A1,"x"')).toBe(`"'=A1,""x"""`);
+    expect(escapeCsvValue("\t=1")).toBe("'\t=1");
+  });
+
+  it("leaves plain numbers unchanged", () => {
+    for (const value of ["42", "-5", "+5", "-0.25"]) {
+      expect(escapeCsvValue(value)).toBe(value);
+    }
+  });
+
   it("returns stable headers for an empty response export", () => {
     const result = buildResponsesCsv({
       fields: [

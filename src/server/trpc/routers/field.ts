@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { eq, and, asc } from "drizzle-orm";
+import { eq, and, asc, inArray, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "../trpc";
 import { forms, formFields } from "@/server/db/schema";
@@ -56,6 +56,15 @@ const fieldInputSchema = z.object({
     })
     .optional(),
   sortOrder: z.number().int().optional(),
+});
+
+const savedFieldSchema = fieldInputSchema.extend({
+  id: z.string().uuid(),
+  placeholder: fieldInputSchema.shape.placeholder.nullable(),
+  helpText: fieldInputSchema.shape.helpText.nullable(),
+  options: fieldInputSchema.shape.options.nullable(),
+  validation: fieldInputSchema.shape.validation.nullable(),
+  conditionalLogic: fieldInputSchema.shape.conditionalLogic.nullable(),
 });
 
 /** Verify the form belongs to the current user */
@@ -201,6 +210,77 @@ export const fieldRouter = router({
       );
 
       await Promise.all(updates);
+      return { success: true };
+    }),
+
+  // -----------------------------------------------------------------------
+  // Save the editor's fields: order, edits and deletions in one transaction
+  // -----------------------------------------------------------------------
+  saveAll: protectedProcedure
+    .input(
+      z.object({
+        formId: z.string().uuid(),
+        fields: z.array(savedFieldSchema),
+        deletedFieldIds: z.array(z.string().uuid()),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      await verifyFormOwnership(ctx.db, input.formId, ctx.user.id);
+
+      await ctx.db.transaction(async (tx) => {
+        if (input.deletedFieldIds.length > 0) {
+          await tx
+            .delete(formFields)
+            .where(
+              and(
+                inArray(formFields.id, input.deletedFieldIds),
+                eq(formFields.formId, input.formId)
+              )
+            );
+        }
+
+        if (input.fields.length === 0) return;
+
+        // Insert covers a field restored by undo after its deletion was saved.
+        const saved = await tx
+          .insert(formFields)
+          .values(
+            input.fields.map((field, index) => ({
+              id: field.id,
+              formId: input.formId,
+              type: field.type,
+              label: field.label,
+              placeholder: field.placeholder ?? null,
+              helpText: field.helpText ?? null,
+              required: field.required ?? false,
+              options: field.options ?? null,
+              validation: field.validation ?? null,
+              conditionalLogic: field.conditionalLogic ?? null,
+              sortOrder: index,
+            }))
+          )
+          .onConflictDoUpdate({
+            target: formFields.id,
+            set: {
+              type: sql`excluded.type`,
+              label: sql`excluded.label`,
+              placeholder: sql`excluded.placeholder`,
+              helpText: sql`excluded.help_text`,
+              required: sql`excluded.required`,
+              options: sql`excluded.options`,
+              validation: sql`excluded.validation`,
+              conditionalLogic: sql`excluded.conditional_logic`,
+              sortOrder: sql`excluded.sort_order`,
+            },
+            setWhere: eq(formFields.formId, input.formId),
+          })
+          .returning({ id: formFields.id });
+
+        if (saved.length !== input.fields.length) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Field not found" });
+        }
+      });
+
       return { success: true };
     }),
 });

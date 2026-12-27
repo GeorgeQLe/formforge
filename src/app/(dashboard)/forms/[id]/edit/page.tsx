@@ -1,10 +1,13 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import Link from "next/link";
+import { useIsMutating } from "@tanstack/react-query";
+import { getMutationKey } from "@trpc/react-query";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
-import { EditorProvider, useEditor } from "@/components/form-editor/editor-provider";
+import { EditorProvider, getFieldSaveStatus, useEditor } from "@/components/form-editor/editor-provider";
+import { confirmEditorNavigation, hasUnsavedChanges, warnBeforeUnload } from "@/components/form-editor/unsaved-changes";
 import { FieldPalette } from "@/components/form-editor/field-palette";
 import { EditorCanvas } from "@/components/form-editor/editor-canvas";
 import { FieldProperties } from "@/components/form-editor/field-properties";
@@ -23,8 +26,9 @@ import {
 import { useToast } from "@/components/ui/toast";
 
 function EditorTopBar() {
-  const { state, dispatch } = useEditor();
+  const { state, dispatch, saveForm } = useEditor();
   const { toast } = useToast();
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [isPreview, setIsPreview] = useState(false);
   const [regenerateOpen, setRegenerateOpen] = useState(false);
   const [regeneratePrompt, setRegeneratePrompt] = useState("");
@@ -34,25 +38,46 @@ function EditorTopBar() {
   const updateFormMutation = trpc.form.update.useMutation();
   const publishMutation = trpc.form.publish.useMutation();
   const regenerateMutation = trpc.form.regenerateWithAI.useMutation();
+  const creatingFields = useIsMutating({ mutationKey: getMutationKey(trpc.field.create) });
+  const saveStatus = getFieldSaveStatus(state, creatingFields > 0);
+  const unsaved = hasUnsavedChanges(saveStatus, titleDraft, updateFormMutation.isPending);
+  const busy = unsaved || publishMutation.isPending || regenerateMutation.isPending;
+
+  useEffect(() => {
+    if (!unsaved) return;
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [unsaved]);
+
+  const guardNavigation = (event: { preventDefault(): void }) => {
+    confirmEditorNavigation(event, unsaved, (message) => window.confirm(message));
+  };
 
   if (!state.form) return null;
 
   const handleTitleChange = async (newTitle: string) => {
-    if (!state.form) return;
+    if (!state.form || titleDraft === null || updateFormMutation.isPending) return;
     try {
-      await updateFormMutation.mutateAsync({
+      const saved = await updateFormMutation.mutateAsync({
         id: state.form.id,
         title: newTitle,
       });
+      utils.form.getById.setData({ id: state.form.id }, saved);
+      setTitleDraft((current) => current === newTitle ? null : current);
     } catch {
-      // silent fail, will be saved on next auto-save
+      toast({
+        title: "Title could not be saved",
+        description: "Edit the title again and leave the field to retry.",
+        variant: "destructive",
+      });
     }
   };
 
   const handlePublish = async () => {
-    if (!state.form) return;
+    if (!state.form || busy) return;
     try {
-      await publishMutation.mutateAsync({ id: state.form.id });
+      const published = await publishMutation.mutateAsync({ id: state.form.id });
+      utils.form.getById.setData({ id: state.form.id }, published);
       toast({
         title: "Form published!",
         description: "Your form is now live and accepting responses.",
@@ -68,7 +93,7 @@ function EditorTopBar() {
   };
 
   const handleRegenerate = async () => {
-    if (!state.form || !regeneratePrompt.trim() || !replaceConfirmed) return;
+    if (!state.form || busy || !regeneratePrompt.trim() || !replaceConfirmed) return;
 
     try {
       const result = await regenerateMutation.mutateAsync({
@@ -128,13 +153,15 @@ function EditorTopBar() {
     <>
       <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
-          <Link href="/" className="text-gray-400 hover:text-gray-600">
+          <Link onNavigate={guardNavigation} href="/" className="text-gray-400 hover:text-gray-600">
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
             </svg>
           </Link>
           <Input
-            defaultValue={state.form.title}
+            value={titleDraft ?? state.form.title}
+            readOnly={updateFormMutation.isPending}
+            onChange={(e) => setTitleDraft(e.target.value === state.form?.title ? null : e.target.value)}
             onBlur={(e) => handleTitleChange(e.target.value)}
             className="border-none bg-transparent font-semibold text-gray-900 text-lg px-0 focus:ring-0 focus:border-none max-w-xs"
           />
@@ -149,8 +176,16 @@ function EditorTopBar() {
           >
             {state.form.status}
           </Badge>
-          {state.isDirty && (
-            <span className="text-xs text-gray-400">Saving...</span>
+          {saveStatus === "failed" && (
+            <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
+              Changes not saved.
+              <Button type="button" size="sm" variant="outline" onClick={saveForm}>
+                Retry save
+              </Button>
+            </span>
+          )}
+          {saveStatus === "saving" && (
+            <span role="status" className="text-xs text-gray-500">Saving...</span>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -172,16 +207,16 @@ function EditorTopBar() {
             </svg>
             Preview
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setRegenerateOpen(true)}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => setRegenerateOpen(true)}>
             <Sparkles className="w-4 h-4 mr-1" />
             Regenerate
           </Button>
-          <Link href={`/forms/${state.form.id}/responses`}>
+          <Link onNavigate={guardNavigation} href={`/forms/${state.form.id}/responses`}>
             <Button variant="outline" size="sm">
               Responses
             </Button>
           </Link>
-          <Link href={`/forms/${state.form.id}/settings`}>
+          <Link onNavigate={guardNavigation} href={`/forms/${state.form.id}/settings`}>
             <Button variant="outline" size="sm">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z" />
@@ -190,7 +225,7 @@ function EditorTopBar() {
             </Button>
           </Link>
           {state.form.status === "draft" && (
-            <Button size="sm" onClick={handlePublish}>
+            <Button size="sm" disabled={busy} onClick={handlePublish}>
               Publish
             </Button>
           )}
@@ -241,9 +276,7 @@ function EditorTopBar() {
               </Button>
               <Button
                 onClick={handleRegenerate}
-                disabled={
-                  regenerateMutation.isPending || !regeneratePrompt.trim() || !replaceConfirmed
-                }
+                disabled={busy || !regeneratePrompt.trim() || !replaceConfirmed}
               >
                 {regenerateMutation.isPending ? (
                   <>
@@ -273,7 +306,7 @@ export default function FormEditorPage({
   const { id } = use(params);
 
   return (
-    <EditorProvider formId={id}>
+    <EditorProvider key={id} formId={id}>
       <div className="flex flex-col h-screen -m-8 -mx-6">
         <EditorTopBar />
       </div>

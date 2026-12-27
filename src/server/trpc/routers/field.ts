@@ -134,7 +134,6 @@ export const fieldRouter = router({
       await verifyFormOwnership(ctx.db, input.formId, ctx.user.id);
 
       const { id, formId, ...data } = input;
-      void formId;
       const updateData: Record<string, unknown> = {};
 
       if (data.type !== undefined) updateData.type = data.type;
@@ -150,7 +149,7 @@ export const fieldRouter = router({
       const [updated] = await ctx.db
         .update(formFields)
         .set(updateData)
-        .where(eq(formFields.id, id))
+        .where(and(eq(formFields.id, id), eq(formFields.formId, formId)))
         .returning();
 
       if (!updated) {
@@ -168,7 +167,15 @@ export const fieldRouter = router({
     .mutation(async ({ ctx, input }) => {
       await verifyFormOwnership(ctx.db, input.formId, ctx.user.id);
 
-      await ctx.db.delete(formFields).where(eq(formFields.id, input.id));
+      const [deleted] = await ctx.db
+        .delete(formFields)
+        .where(and(eq(formFields.id, input.id), eq(formFields.formId, input.formId)))
+        .returning({ id: formFields.id });
+
+      if (!deleted) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Field not found" });
+      }
+
       return { success: true };
     }),
 
@@ -190,7 +197,7 @@ export const fieldRouter = router({
         ctx.db
           .update(formFields)
           .set({ sortOrder: index })
-          .where(eq(formFields.id, fieldId))
+          .where(and(eq(formFields.id, fieldId), eq(formFields.formId, input.formId)))
       );
 
       await Promise.all(updates);

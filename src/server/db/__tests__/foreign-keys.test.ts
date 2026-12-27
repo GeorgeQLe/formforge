@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as schema from "../schema";
 
 const tables = Object.values(schema).filter(
-  (value): value is PgTable => value instanceof PgTable
+  (value) => value instanceof PgTable
 );
 
 describe("foreign keys", () => {

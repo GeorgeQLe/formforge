@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetRateLimitStore } from "@/server/security/rate-limit";
 import { POST } from "../[slug]/route";
 
 const { dbMocks, turnstileMocks, emailMocks } = vi.hoisted(() => ({
@@ -105,6 +106,7 @@ async function submit(body: Record<string, unknown>) {
 
 describe("submit response settings", () => {
   beforeEach(() => {
+    resetRateLimitStore();
     vi.useRealTimers();
     vi.clearAllMocks();
     turnstileMocks.getTurnstileToken.mockReturnValue("token");

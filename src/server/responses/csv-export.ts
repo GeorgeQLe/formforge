@@ -23,12 +23,27 @@ const BASE_HEADERS = [
   "Completion Time (s)",
 ];
 
+const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?$/;
+
+/**
+ * Spreadsheets evaluate cells that start with = + - @ (or a tab or carriage
+ * return) as formulas. Prefix those with an apostrophe so answers stay text;
+ * plain numbers such as -5 are left alone.
+ */
+function toTextCell(value: string) {
+  return /^[=+\-@\t\r]/.test(value) && !PLAIN_NUMBER.test(value)
+    ? `'${value}`
+    : value;
+}
+
 export function escapeCsvValue(value: string) {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  const cell = toTextCell(value);
+
+  if (/[",\n\r]/.test(cell)) {
+    return `"${cell.replace(/"/g, '""')}"`;
   }
 
-  return value;
+  return cell;
 }
 
 export function buildResponsesCsv({

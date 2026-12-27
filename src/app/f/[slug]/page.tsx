@@ -2,6 +2,7 @@ import { eq, desc } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/server/db";
 import { forms, formVersions, themes } from "@/server/db/schema";
+import { toPublicForm } from "@/server/forms/public-form";
 import { PublicFormClient } from "./client";
 import { resolveLocale } from "@/lib/i18n";
 
@@ -39,14 +40,6 @@ export default async function PublicFormPage({
     notFound();
   }
 
-  const versionedForm = {
-    ...form,
-    title: version.title,
-    description: version.description,
-    settings: version.settings,
-    themeId: version.themeId,
-  };
-
   // Fetch theme
   let themeColors = null;
   if (version.themeId) {
@@ -62,7 +55,7 @@ export default async function PublicFormPage({
     <div className="min-h-screen bg-gray-50 flex items-start justify-center py-8 px-4">
       <div className="w-full max-w-2xl">
         <PublicFormClient
-          form={versionedForm}
+          form={toPublicForm(form.slug, version)}
           versionId={version.id}
           fields={version.fieldsSnapshot}
           themeColors={themeColors}

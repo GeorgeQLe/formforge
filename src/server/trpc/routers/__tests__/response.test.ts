@@ -19,20 +19,18 @@ const middlewareSrc = fs.readFileSync(
 );
 
 describe("CR-003: Response mutations scope by formId", () => {
-  it("should not have any .where(eq(formResponses.id, ...)) without and()", () => {
-    // Match .where(eq(formResponses.id, ...)) that is NOT wrapped in and()
-    // All mutations should use .where(and(eq(formResponses.id, ...), eq(formResponses.formId, ...)))
-    const unscopedPattern =
-      /\.where\(eq\(formResponses\.id,/g;
-    const scopedPattern =
-      /\.where\(and\(eq\(formResponses\.id,.*?eq\(formResponses\.formId,/g;
-
-    const unscopedMatches = responseRouterSrc.match(unscopedPattern) ?? [];
-    const scopedMatches = responseRouterSrc.match(scopedPattern) ?? [];
-
-    // Every formResponses.id where clause should be scoped with formId via and()
-    expect(unscopedMatches.length).toBe(0);
-    expect(scopedMatches.length).toBeGreaterThanOrEqual(3);
+  it.each([
+    ["updateStatus", "eq(formResponses.id, input.id)"],
+    ["bulkUpdateStatus", "inArray(formResponses.id, input.responseIds)"],
+    ["delete", "eq(formResponses.id, input.id)"],
+  ])("scopes %s to the selected responses in the specified form", (name, ids) => {
+    const start = responseRouterSrc.indexOf(name + ": protectedProcedure");
+    expect(start).toBeGreaterThan(-1);
+    const mutation = responseRouterSrc.slice(start).split(/\n  \w+: protectedProcedure/)[0];
+    // Ignore formatting, but require both predicates in the same WHERE clause.
+    expect(mutation.replace(/\s+/g, "")).toContain(
+      (".where(and(" + ids + ",eq(formResponses.formId,input.formId)))").replace(/\s+/g, "")
+    );
   });
 });
 

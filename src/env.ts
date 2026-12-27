@@ -51,7 +51,7 @@ function formatEnvIssues(error: z.ZodError): string {
     .join("\n");
 }
 
-export function validateBuildEnv(env: NodeJS.ProcessEnv = process.env): BuildEnv {
+export function validateBuildEnv(env: Partial<NodeJS.ProcessEnv> = process.env): BuildEnv {
   const parsed = buildEnvSchema.safeParse(env);
 
   if (!parsed.success) {
@@ -63,7 +63,7 @@ export function validateBuildEnv(env: NodeJS.ProcessEnv = process.env): BuildEnv
   return parsed.data;
 }
 
-export function validateRuntimeEnv(env: NodeJS.ProcessEnv = process.env): Env {
+export function validateRuntimeEnv(env: Partial<NodeJS.ProcessEnv> = process.env): Env {
   const parsed = runtimeEnvSchema.safeParse(env);
 
   if (!parsed.success) {

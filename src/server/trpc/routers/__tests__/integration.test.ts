@@ -427,14 +427,48 @@ describe("tRPC router integration", () => {
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
-  it("returns public forms by slug without requiring auth", async () => {
-    const existing = form({ slug: "public-form" });
+  it("returns only the public fields of a published form without requiring auth", async () => {
+    const existing = form({
+      slug: "public-form",
+      status: "published",
+      title: "Unpublished edit",
+      settings: { notificationEmails: ["owner@example.com"] },
+    });
+    const published = version({
+      title: "Published title",
+      description: "Published description",
+      settings: {
+        notificationEmails: ["owner@example.com"],
+        responseLimit: 5,
+        gdprConsentEnabled: true,
+      },
+    });
 
     await expect(
-      caller({ users: [], forms: [existing], fields: [] }, null).form.getBySlug({
-        slug: "public-form",
-      })
-    ).resolves.toEqual(existing);
+      caller(
+        { users: [], forms: [existing], fields: [], versions: [published] },
+        null
+      ).form.getBySlug({ slug: "public-form" })
+    ).resolves.toEqual({
+      slug: "public-form",
+      title: "Published title",
+      description: "Published description",
+      settings: { gdprConsentEnabled: true },
+    });
+  });
+
+  it.each(["draft", "closed"])("does not return a %s form by slug", async (status) => {
+    await expect(
+      caller(
+        {
+          users: [],
+          forms: [form({ slug: "public-form", status })],
+          fields: [],
+          versions: [version()],
+        },
+        null
+      ).form.getBySlug({ slug: "public-form" })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("creates a form for the resolved authenticated user", async () => {

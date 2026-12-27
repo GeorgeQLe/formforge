@@ -64,8 +64,9 @@ export default function ResponseDetailPage({
   // Build initial values from field responses
   const initialValues: Record<string, string> = {};
   for (const fr of response.fieldResponses) {
-    initialValues[fr.fieldId] = fr.value ?? "";
+    if (fr.fieldId) initialValues[fr.fieldId] = fr.value ?? "";
   }
+  const deletedFieldAnswers = response.fieldResponses.filter((fr) => !fr.fieldId);
 
   return (
     <div>
@@ -137,6 +138,21 @@ export default function ResponseDetailPage({
             fields={fields}
             initialValues={initialValues}
           />
+          {deletedFieldAnswers.length > 0 && (
+            <div className="mt-6 border-t border-gray-200 pt-6">
+              <h2 className="text-sm font-medium text-gray-900 mb-3">
+                Answers to deleted fields
+              </h2>
+              <dl className="space-y-3 text-sm">
+                {deletedFieldAnswers.map((fr) => (
+                  <div key={fr.id}>
+                    <dt className="text-gray-500">{fr.fieldLabelSnapshot}</dt>
+                    <dd className="text-gray-900 whitespace-pre-wrap">{fr.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

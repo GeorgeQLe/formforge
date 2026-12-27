@@ -7,6 +7,7 @@ import { forms, formFields, formResponses, formVersions } from "@/server/db/sche
 import { getPlanLimits } from "@/server/billing/stripe";
 import { generateAIFormDefinition, resolveAIConditionalLogic } from "@/server/ai/generate-form";
 import { createFormVersionSnapshot } from "@/server/forms/versioning";
+import { toPublicForm } from "@/server/forms/public-form";
 import type { Context } from "../context";
 
 function slugify(text: string): string {
@@ -93,16 +94,27 @@ export const formRouter = router({
     .input(z.object({ slug: z.string() }))
     .query(async ({ ctx, input }) => {
       const [form] = await ctx.db
-        .select()
+        .select({ id: forms.id, slug: forms.slug, status: forms.status })
         .from(forms)
         .where(eq(forms.slug, input.slug))
         .limit(1);
 
-      if (!form) {
+      if (!form || form.status !== "published") {
         throw new TRPCError({ code: "NOT_FOUND", message: "Form not found" });
       }
 
-      return form;
+      const [version] = await ctx.db
+        .select()
+        .from(formVersions)
+        .where(eq(formVersions.formId, form.id))
+        .orderBy(desc(formVersions.versionNumber))
+        .limit(1);
+
+      if (!version) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Form not found" });
+      }
+
+      return toPublicForm(form.slug, version);
     }),
 
   // -----------------------------------------------------------------------

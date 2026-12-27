@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { eq, and, desc, sql, count, gte } from "drizzle-orm";
+import { eq, and, desc, sql, count, gte, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "../trpc";
 import {
@@ -297,14 +297,17 @@ export const responseRouter = router({
 
       if (!form) throw new TRPCError({ code: "NOT_FOUND" });
 
-      await Promise.all(
-        input.responseIds.map((id) =>
-          ctx.db
-            .update(formResponses)
-            .set({ status: input.status })
-            .where(and(eq(formResponses.id, id), eq(formResponses.formId, input.formId)))
-        )
-      );
+      if (input.responseIds.length > 0) {
+        await ctx.db
+          .update(formResponses)
+          .set({ status: input.status })
+          .where(
+            and(
+              inArray(formResponses.id, input.responseIds),
+              eq(formResponses.formId, input.formId)
+            )
+          );
+      }
 
       return { success: true };
     }),

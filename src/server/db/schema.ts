@@ -6,6 +6,7 @@ import {
   integer,
   timestamp,
   jsonb,
+  index,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
@@ -81,7 +82,9 @@ export const forms = pgTable("forms", {
   themeId: uuid("theme_id").references(() => themes.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  index("forms_user_id_idx").on(t.userId),
+]);
 
 export const formsRelations = relations(forms, ({ one, many }) => ({
   user: one(users, { fields: [forms.userId], references: [users.id] }),
@@ -138,7 +141,9 @@ export const formFields = pgTable("form_fields", {
   conditionalLogic: jsonb("conditional_logic").$type<ConditionalLogic>(),
   sortOrder: integer("sort_order").default(0).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  index("form_fields_form_id_idx").on(t.formId),
+]);
 
 export const formFieldsRelations = relations(formFields, ({ one, many }) => ({
   form: one(forms, { fields: [formFields.formId], references: [forms.id] }),
@@ -175,7 +180,9 @@ export const formVersions = pgTable("form_versions", {
     .$type<FormVersionFieldSnapshot[]>()
     .notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  index("form_versions_form_id_version_idx").on(t.formId, t.versionNumber),
+]);
 
 export const formVersionsRelations = relations(formVersions, ({ one, many }) => ({
   form: one(forms, { fields: [formVersions.formId], references: [forms.id] }),
@@ -197,7 +204,9 @@ export const formResponses = pgTable("form_responses", {
   status: text("status").default("new").notNull(), // new | read | starred | archived
   completionTime: integer("completion_time"), // seconds
   submittedAt: timestamp("submitted_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  index("form_responses_form_id_submitted_idx").on(t.formId, t.submittedAt),
+]);
 
 export const formResponsesRelations = relations(formResponses, ({ one, many }) => ({
   form: one(forms, { fields: [formResponses.formId], references: [forms.id] }),
@@ -222,7 +231,10 @@ export const fieldResponses = pgTable("field_responses", {
   fieldLabelSnapshot: text("field_label_snapshot").notNull(),
   value: text("value"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [
+  index("field_responses_response_id_idx").on(t.responseId),
+  index("field_responses_field_id_idx").on(t.fieldId),
+]);
 
 export const fieldResponsesRelations = relations(fieldResponses, ({ one }) => ({
   response: one(formResponses, {

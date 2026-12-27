@@ -13,6 +13,7 @@ import {
 import { trpc } from "@/lib/trpc/client";
 import type { formFields, forms } from "@/server/db/schema";
 import type { FieldType } from "@/lib/field-types";
+import { getDeletedFieldIds } from "./deleted-fields";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -38,7 +39,7 @@ type EditorAction =
   | { type: "REORDER_FIELDS"; fieldIds: string[] }
   | { type: "UNDO" }
   | { type: "REDO" }
-  | { type: "MARK_CLEAN" };
+  | { type: "MARK_CLEAN"; savedFields: FormField[] };
 
 const MAX_HISTORY = 50;
 
@@ -130,7 +131,10 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
     }
 
     case "MARK_CLEAN":
-      return { ...state, isDirty: false };
+      // Stay dirty if the form was edited again while the save was running.
+      return state.fields === action.savedFields
+        ? { ...state, isDirty: false }
+        : state;
 
     default:
       return state;
@@ -178,8 +182,7 @@ export function EditorProvider({
 
   const formQuery = trpc.form.getById.useQuery({ id: formId });
   const fieldsQuery = trpc.field.list.useQuery({ formId });
-  const updateFieldMutation = trpc.field.update.useMutation();
-  const reorderFieldsMutation = trpc.field.reorder.useMutation();
+  const { mutateAsync: saveFields } = trpc.field.saveAll.useMutation();
 
   // Load form data
   useEffect(() => {
@@ -202,36 +205,28 @@ export function EditorProvider({
 
     saveTimerRef.current = setTimeout(async () => {
       try {
-        // Sync field order
-        const fieldIds = state.fields.map((f) => f.id);
-        await reorderFieldsMutation.mutateAsync({
+        await saveFields({
           formId: state.form!.id,
-          fieldIds,
-        });
-
-        // Update each changed field
-        for (const field of state.fields) {
-          await updateFieldMutation.mutateAsync({
+          fields: state.fields.map((field) => ({
             id: field.id,
-            formId: state.form!.id,
             type: field.type as FieldType,
             label: field.label,
-            placeholder: field.placeholder ?? undefined,
-            helpText: field.helpText ?? undefined,
+            placeholder: field.placeholder,
+            helpText: field.helpText,
             required: field.required,
-            options: field.options ?? undefined,
-            validation: field.validation ?? undefined,
-            conditionalLogic: field.conditionalLogic ?? undefined,
-            sortOrder: field.sortOrder,
-          });
-        }
+            options: field.options,
+            validation: field.validation,
+            conditionalLogic: field.conditionalLogic,
+          })),
+          deletedFieldIds: getDeletedFieldIds(state.history, state.fields),
+        });
 
-        dispatch({ type: "MARK_CLEAN" });
+        dispatch({ type: "MARK_CLEAN", savedFields: state.fields });
       } catch (error) {
         console.error("Auto-save failed:", error);
       }
     }, 500);
-  }, [state.form, state.fields, state.isDirty, updateFieldMutation, reorderFieldsMutation]);
+  }, [state.form, state.fields, state.history, state.isDirty, saveFields]);
 
   // Trigger auto-save when dirty
   useEffect(() => {

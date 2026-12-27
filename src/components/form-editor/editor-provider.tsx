@@ -28,6 +28,8 @@ export interface EditorState {
   isDirty: boolean;
   history: FormField[][];
   historyIndex: number;
+  storedFieldIds: ReadonlySet<string>;
+  save: { fields: FormField[]; status: "pending" | "failed" } | null;
 }
 
 type EditorAction =
@@ -39,7 +41,8 @@ type EditorAction =
   | { type: "REORDER_FIELDS"; fieldIds: string[] }
   | { type: "UNDO" }
   | { type: "REDO" }
-  | { type: "MARK_CLEAN"; savedFields: FormField[] };
+  | { type: "SAVE_STARTED" | "SAVE_FAILED"; fields: FormField[] }
+  | { type: "SAVE_SUCCEEDED"; fields: FormField[]; deletedFieldIds: string[] };
 
 const MAX_HISTORY = 50;
 
@@ -59,13 +62,15 @@ function pushHistory(state: EditorState, newFields: FormField[]): EditorState {
   };
 }
 
-function editorReducer(state: EditorState, action: EditorAction): EditorState {
+export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   switch (action.type) {
     case "SET_FORM":
       return {
         ...state,
         form: action.form,
         fields: action.fields,
+        storedFieldIds: new Set(action.fields.map((field) => field.id)),
+        save: null,
         isDirty: false,
         history: [action.fields],
         historyIndex: 0,
@@ -79,6 +84,8 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
       const newFields = [...state.fields, action.field];
       return {
         ...pushHistory(state, newFields),
+        // The palette creates the row before dispatching ADD_FIELD.
+        storedFieldIds: new Set(state.storedFieldIds).add(action.field.id),
         selectedFieldId: action.field.id,
       };
     }
@@ -130,11 +137,29 @@ function editorReducer(state: EditorState, action: EditorAction): EditorState {
       };
     }
 
-    case "MARK_CLEAN":
-      // Stay dirty if the form was edited again while the save was running.
-      return state.fields === action.savedFields
-        ? { ...state, isDirty: false }
-        : state;
+    case "SAVE_STARTED":
+      return { ...state, save: { fields: action.fields, status: "pending" } };
+
+    case "SAVE_FAILED":
+      if (state.save?.fields !== action.fields) return state;
+      return { ...state, save: { fields: action.fields, status: "failed" } };
+
+    case "SAVE_SUCCEEDED": {
+      if (state.save?.fields !== action.fields) return state;
+      // Apply only this request's changes. A palette addition may already
+      // have been stored separately while the request was running.
+      const storedFieldIds = new Set(state.storedFieldIds);
+      for (const id of action.deletedFieldIds) storedFieldIds.delete(id);
+      for (const field of action.fields) storedFieldIds.add(field.id);
+      return {
+        ...state,
+        storedFieldIds,
+        save: null,
+        // Undo can return to the very same array while a newly created
+        // palette field still needs to be removed from the database.
+        isDirty: state.fields !== action.fields || storedFieldIds.size !== action.fields.length,
+      };
+    }
 
     default:
       return state;
@@ -161,13 +186,15 @@ export function useEditor() {
 // ---------------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------------
-const initialState: EditorState = {
+export const initialState: EditorState = {
   form: null,
   fields: [],
   selectedFieldId: null,
   isDirty: false,
   history: [[]],
   historyIndex: 0,
+  storedFieldIds: new Set(),
+  save: null,
 };
 
 export function EditorProvider({
@@ -197,17 +224,21 @@ export function EditorProvider({
 
   // Auto-save with debounce
   const saveForm = useCallback(() => {
-    if (!state.form || !state.isDirty) return;
+    // Let the current request finish before computing the next deletion list.
+    if (!state.form || !state.isDirty || state.save?.status === "pending") return;
 
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
     }
 
     saveTimerRef.current = setTimeout(async () => {
+      const fields = state.fields;
+      const deletedFieldIds = getDeletedFieldIds(state.storedFieldIds, fields);
+      dispatch({ type: "SAVE_STARTED", fields });
       try {
         await saveFields({
           formId: state.form!.id,
-          fields: state.fields.map((field) => ({
+          fields: fields.map((field) => ({
             id: field.id,
             type: field.type as FieldType,
             label: field.label,
@@ -218,25 +249,27 @@ export function EditorProvider({
             validation: field.validation,
             conditionalLogic: field.conditionalLogic,
           })),
-          deletedFieldIds: getDeletedFieldIds(state.history, state.fields),
+          deletedFieldIds,
         });
 
-        dispatch({ type: "MARK_CLEAN", savedFields: state.fields });
+        dispatch({ type: "SAVE_SUCCEEDED", fields, deletedFieldIds });
       } catch (error) {
+        dispatch({ type: "SAVE_FAILED", fields });
         console.error("Auto-save failed:", error);
       }
     }, 500);
-  }, [state.form, state.fields, state.history, state.isDirty, saveFields]);
+  }, [state.form, state.fields, state.storedFieldIds, state.save, state.isDirty, saveFields]);
 
   // Trigger auto-save when dirty
   useEffect(() => {
-    if (state.isDirty) {
+    // A failed snapshot stays dirty without starting a retry loop.
+    if (state.isDirty && state.save?.fields !== state.fields) {
       saveForm();
     }
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [state.isDirty, saveForm]);
+  }, [state.isDirty, state.save, state.fields, saveForm]);
 
   return (
     <EditorContext.Provider value={{ state, dispatch, saveForm }}>

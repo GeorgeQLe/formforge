@@ -1,51 +1,91 @@
-# FormForge — Form Builder Platform
+# FormForge
 
-FormForge is a drag-and-drop form builder with analytics, conditional logic, and Stripe-powered subscription billing.
+A form builder: describe a form and let AI draft it, edit it by drag and drop,
+publish it at a public link, then review and export the responses.
 
-## Fresh Start Bootstrap Note
+**Status: prototype, kept as a reference.** It is no longer being developed as a
+product. The main loop is built, but you need your own accounts for every
+service below and there is no hosted version.
 
-This repository has been desk-flipped. For a new implementation, use FormForge as an AI-assisted form builder prototype focused on one validated loop: describe a form, review generated fields, edit visually, publish a public link, receive submissions, and review/export responses.
+## What works
 
-Defer Stripe billing, teams, API keys, webhooks, durable file storage, provider integrations, and full i18n until the core loop is validated. Preserve product lessons from this repo, especially public form accessibility, immutable published form snapshots, response export, clear error handling, consent settings, and explicit deferred-infrastructure notes for future collaboration/API/webhook work.
+- AI drafts of a form from a description, and a drag-and-drop editor.
+- Conditional fields, themes, a response limit and a closing date.
+- Published forms at `/f/<slug>`. Editing a published form does not change it
+  until you publish again.
+- Response list, simple analytics, CSV export and email notifications.
+- Paid plans through Stripe checkout and billing portal.
 
-## Billing Model
+## Limits
 
-| Tier | Lookup Key (target) |
-|------|-------------|
-| **Free** | — |
-| **Pro** | `formforge.pro.monthly` |
-| **Business** | `formforge.business.monthly` |
+- Only the number of forms (3 on Free) is enforced per plan. The other plan
+  limits in `src/server/billing/stripe.ts` are listed but not checked.
+- File upload needs a signed-in user, so visitors cannot use file fields.
+- Team collaboration and API access are design experiments, not features.
+- Rate limits are kept in memory, so they reset on restart and are not shared
+  between servers.
 
-### Entity Model
-- **Billing attaches to: User**
-- `stripeCustomerId`, `stripeSubscriptionId` on users table
-- Plan tier (free/pro/business) on user record
-- `planFromPriceId()` maps price IDs to plan names in webhook handler
+## Set up
 
-## Tech Stack
+Needs Node.js 22, pnpm 10 and a PostgreSQL database on
+[Neon](https://neon.tech) (the app uses Neon's driver).
 
-| Layer | Technology |
-|-------|-----------|
-| Framework | Next.js (App Router), TypeScript |
-| Database | PostgreSQL (Neon), Drizzle ORM |
-| Billing | Stripe (checkout, webhooks, billing portal) |
+1. Install the packages.
 
-## Stripe Integration
+   ```bash
+   pnpm install
+   ```
 
-- **Webhook endpoint:** `/api/webhooks/stripe`
-- **Events:** `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`
-- **Env vars:** `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, `STRIPE_PRO_PRICE_ID`, `STRIPE_BUSINESS_PRICE_ID`
+2. Create a file named `.env.local` in the project folder with every variable
+   below. The app will not start without the public ones, and submitting a form
+   fails until all of them are set.
 
-## Migration Status (LexCorp Phase 7)
-- [ ] Migrate env var price IDs with fallback defaults to lookup keys
-- [ ] Add registry-required metadata: `project`, `environment`, `entityType`, `appUrl`, `priceLookupKey`
-- [ ] Standardize `customerId` metadata key to `userId`
+   | Service | Variables |
+   | --- | --- |
+   | App | `NEXT_PUBLIC_APP_URL` (`http://localhost:3000` for development) |
+   | Neon | `DATABASE_URL` |
+   | Clerk (sign-in) | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
+   | OpenAI (drafts) | `OPENAI_API_KEY` |
+   | Cloudflare Turnstile (spam check) | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` |
+   | Resend (email) | `RESEND_API_KEY` |
+   | Stripe (plans) | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` |
+   | AWS S3 (uploads) | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`, `AWS_REGION` |
 
-## Development
+3. Create the tables. The database command does not read `.env.local`, so pass
+   the address in the shell.
+
+   ```bash
+   DATABASE_URL='postgresql://...' pnpm db:push
+   ```
+
+4. Start the app and open <http://localhost:3000>.
+
+   ```bash
+   pnpm dev
+   ```
+
+### Stripe
+
+Plans are found by lookup key, so create two monthly prices in Stripe with the
+lookup keys `formforge.pro.monthly` and `formforge.business.monthly`.
+
+Send these events to `/api/webhooks/stripe`: `checkout.session.completed`,
+`customer.subscription.updated` and `customer.subscription.deleted`.
+
+## Develop
 
 ```bash
-pnpm install
-cp .env.example .env.local
-pnpm run db:push
-pnpm dev
+pnpm lint
+pnpm test
+pnpm build
 ```
+
+Built with Next.js, tRPC, Drizzle ORM and Tailwind CSS. Server code is in
+`src/server/`, the public form in `src/app/f/`, and the database tables in
+`src/server/db/schema.ts`.
+
+## Reusing this project
+
+If you start over from this code, build one loop first: describe a form, review
+the draft, publish it, collect responses, export them. Leave billing, teams, API
+keys and webhooks until that loop has users.

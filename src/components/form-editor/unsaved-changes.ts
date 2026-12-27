@@ -1,3 +1,12 @@
+export function hasUnsavedChanges(
+  fieldStatus: "saved" | "saving" | "failed",
+  titleDraft: string | null,
+  savingTitle: boolean,
+) {
+  // An empty edit is still a draft until the user saves or reverts it.
+  return fieldStatus !== "saved" || titleDraft !== null || savingTitle;
+}
+
 export function confirmEditorNavigation(
   event: { preventDefault(): void },
   unsaved: boolean,

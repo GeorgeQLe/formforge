@@ -7,7 +7,7 @@ import { getMutationKey } from "@trpc/react-query";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
 import { EditorProvider, getFieldSaveStatus, useEditor } from "@/components/form-editor/editor-provider";
-import { confirmEditorNavigation, warnBeforeUnload } from "@/components/form-editor/unsaved-changes";
+import { confirmEditorNavigation, hasUnsavedChanges, warnBeforeUnload } from "@/components/form-editor/unsaved-changes";
 import { FieldPalette } from "@/components/form-editor/field-palette";
 import { EditorCanvas } from "@/components/form-editor/editor-canvas";
 import { FieldProperties } from "@/components/form-editor/field-properties";
@@ -28,6 +28,7 @@ import { useToast } from "@/components/ui/toast";
 function EditorTopBar() {
   const { state, dispatch, saveForm } = useEditor();
   const { toast } = useToast();
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [isPreview, setIsPreview] = useState(false);
   const [regenerateOpen, setRegenerateOpen] = useState(false);
   const [regeneratePrompt, setRegeneratePrompt] = useState("");
@@ -39,11 +40,9 @@ function EditorTopBar() {
   const regenerateMutation = trpc.form.regenerateWithAI.useMutation();
   const creatingFields = useIsMutating({ mutationKey: getMutationKey(trpc.field.create) });
   const saveStatus = getFieldSaveStatus(state, creatingFields > 0);
-  const busy = saveStatus !== "saved" || updateFormMutation.isPending ||
-    publishMutation.isPending || regenerateMutation.isPending;
+  const unsaved = hasUnsavedChanges(saveStatus, titleDraft, updateFormMutation.isPending);
+  const busy = unsaved || publishMutation.isPending || regenerateMutation.isPending;
 
-  const unsaved = saveStatus !== "saved" || updateFormMutation.isPending ||
-    updateFormMutation.isError;
   useEffect(() => {
     if (!unsaved) return;
     window.addEventListener("beforeunload", warnBeforeUnload);
@@ -57,12 +56,14 @@ function EditorTopBar() {
   if (!state.form) return null;
 
   const handleTitleChange = async (newTitle: string) => {
-    if (!state.form) return;
+    if (!state.form || titleDraft === null || updateFormMutation.isPending) return;
     try {
-      await updateFormMutation.mutateAsync({
+      const saved = await updateFormMutation.mutateAsync({
         id: state.form.id,
         title: newTitle,
       });
+      utils.form.getById.setData({ id: state.form.id }, saved);
+      setTitleDraft((current) => current === newTitle ? null : current);
     } catch {
       toast({
         title: "Title could not be saved",
@@ -158,7 +159,9 @@ function EditorTopBar() {
             </svg>
           </Link>
           <Input
-            defaultValue={state.form.title}
+            value={titleDraft ?? state.form.title}
+            readOnly={updateFormMutation.isPending}
+            onChange={(e) => setTitleDraft(e.target.value === state.form?.title ? null : e.target.value)}
             onBlur={(e) => handleTitleChange(e.target.value)}
             className="border-none bg-transparent font-semibold text-gray-900 text-lg px-0 focus:ring-0 focus:border-none max-w-xs"
           />

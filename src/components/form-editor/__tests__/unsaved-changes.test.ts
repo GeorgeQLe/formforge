@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { confirmEditorNavigation, warnBeforeUnload } from "../unsaved-changes";
+import { confirmEditorNavigation, hasUnsavedChanges, warnBeforeUnload } from "../unsaved-changes";
 import { getFieldSaveStatus, initialState } from "../editor-provider";
 
 describe("editor navigation", () => {
+  it("protects title-only edits before blur and until a successful save", () => {
+    expect(hasUnsavedChanges("saved", "new title", false)).toBe(true);
+    expect(hasUnsavedChanges("saved", "", false)).toBe(true);
+    expect(hasUnsavedChanges("saved", null, true)).toBe(true);
+    expect(hasUnsavedChanges("saved", null, false)).toBe(false);
+    expect(hasUnsavedChanges("failed", null, false)).toBe(true);
+  });
+
   it("keeps a pending edit when the user chooses to stay during debounce", () => {
     const event = { preventDefault: vi.fn() };
     const status = getFieldSaveStatus({ ...initialState, isDirty: true });

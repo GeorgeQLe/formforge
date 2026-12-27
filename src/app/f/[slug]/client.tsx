@@ -2,15 +2,12 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { FormRenderer } from "@/components/form-renderer/form-renderer";
-import type {
-  forms,
-  FormVersionFieldSnapshot,
-  ThemeColors,
-} from "@/server/db/schema";
+import type { FormVersionFieldSnapshot, ThemeColors } from "@/server/db/schema";
+import type { PublicForm } from "@/server/forms/public-form";
 import type { Locale } from "@/lib/i18n";
 
 interface PublicFormClientProps {
-  form: typeof forms.$inferSelect;
+  form: PublicForm;
   versionId: string;
   fields: FormVersionFieldSnapshot[];
   themeColors: ThemeColors | null;

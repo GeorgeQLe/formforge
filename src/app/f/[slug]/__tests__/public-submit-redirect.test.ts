@@ -28,6 +28,11 @@ describe("public submit redirect wiring", () => {
     );
   });
 
+  it("sends only the public view of the form to the browser", () => {
+    expect(pageSource).toContain("form={toPublicForm(form.slug, version)}");
+    expect(clientSource).toContain("form: PublicForm;");
+  });
+
   it("renders and submits the immutable published version id", () => {
     expect(pageSource).toContain("from(formVersions)");
     expect(pageSource).toContain("orderBy(desc(formVersions.versionNumber))");

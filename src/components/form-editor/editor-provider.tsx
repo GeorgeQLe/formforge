@@ -32,8 +32,15 @@ export interface EditorState {
   save: { fields: FormField[]; status: "pending" | "failed" } | null;
 }
 
+export function getFieldSaveStatus(state: EditorState, creatingField = false) {
+  if (state.save?.status === "failed" && state.save.fields === state.fields) {
+    return "failed";
+  }
+  return state.isDirty || creatingField ? "saving" : "saved";
+}
+
 type EditorAction =
-  | { type: "SET_FORM"; form: Form; fields: FormField[] }
+  | { type: "LOAD_FORM" | "SET_FORM"; form: Form; fields: FormField[] }
   | { type: "SELECT_FIELD"; fieldId: string | null }
   | { type: "ADD_FIELD"; field: FormField }
   | { type: "UPDATE_FIELD"; fieldId: string; updates: Partial<FormField> }
@@ -64,7 +71,17 @@ function pushHistory(state: EditorState, newFields: FormField[]): EditorState {
 
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   switch (action.type) {
+    case "LOAD_FORM":
     case "SET_FORM":
+      // A cache refresh must not discard newer edits or the undo stack.
+      // Regeneration uses SET_FORM to explicitly replace the whole snapshot.
+      if (
+        action.type === "LOAD_FORM" &&
+        state.form?.id === action.form.id &&
+        (state.isDirty || state.history.length > 1)
+      ) {
+        return state.form === action.form ? state : { ...state, form: action.form };
+      }
       return {
         ...state,
         form: action.form,
@@ -207,20 +224,25 @@ export function EditorProvider({
   const [state, dispatch] = useReducer(editorReducer, initialState);
   const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  const utils = trpc.useUtils();
   const formQuery = trpc.form.getById.useQuery({ id: formId });
   const fieldsQuery = trpc.field.list.useQuery({ formId });
-  const { mutateAsync: saveFields } = trpc.field.saveAll.useMutation();
+  const { mutateAsync: saveFields } = trpc.field.saveAll.useMutation({
+    onSuccess(_, input) {
+      void utils.field.list.invalidate({ formId: input.formId });
+    },
+  });
 
   // Load form data
   useEffect(() => {
-    if (formQuery.data && fieldsQuery.data) {
+    if (formQuery.data && fieldsQuery.data && !fieldsQuery.isFetching) {
       dispatch({
-        type: "SET_FORM",
+        type: "LOAD_FORM",
         form: formQuery.data,
         fields: fieldsQuery.data,
       });
     }
-  }, [formQuery.data, fieldsQuery.data]);
+  }, [formQuery.data, fieldsQuery.data, fieldsQuery.isFetching]);
 
   // Auto-save with debounce
   const saveForm = useCallback(() => {

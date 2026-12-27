@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getDeletedFieldIds } from "../deleted-fields";
-import { editorReducer, initialState, type EditorState } from "../editor-provider";
+import { editorReducer, getFieldSaveStatus, initialState, type EditorState } from "../editor-provider";
 
 const form = {
   id: "form", userId: "owner", title: "Example", description: null, slug: "example",
@@ -83,6 +83,45 @@ describe("editor field persistence", () => {
     state = editorReducer(state, { type: "SAVE_SUCCEEDED", fields, deletedFieldIds: [] });
     expect(state.isDirty).toBe(true);
     expect(deletions(state)).toEqual(["b"]);
+  });
+
+  it("blocks publishing from the first edit until a successful retry", () => {
+    const clean = load("a", "b");
+    expect(getFieldSaveStatus(clean, true)).toBe("saving");
+    const removed = editorReducer(clean, { type: "DELETE_FIELD", fieldId: "b" });
+    const fields = removed.fields;
+    expect(getFieldSaveStatus(removed)).toBe("saving");
+    const saving = editorReducer(removed, { type: "SAVE_STARTED", fields });
+    expect(getFieldSaveStatus(saving)).toBe("saving");
+    const failed = editorReducer(saving, { type: "SAVE_FAILED", fields });
+    expect(getFieldSaveStatus(failed)).toBe("failed");
+    expect(getFieldSaveStatus(edit(failed, "Name"))).toBe("saving");
+
+    const retry = editorReducer(failed, { type: "SAVE_STARTED", fields });
+    expect(getFieldSaveStatus(retry)).toBe("saving");
+    expect(deletions(retry)).toEqual(["b"]);
+    const done = editorReducer(retry, { type: "SAVE_SUCCEEDED", fields, deletedFieldIds: ["b"] });
+    expect(getFieldSaveStatus(done)).toBe("saved");
+  });
+
+  it("preserves edits and undo across a field cache refresh after saving", () => {
+    const changed = edit(load("a"), "Name");
+    const fields = changed.fields;
+    const saving = editorReducer(changed, { type: "SAVE_STARTED", fields });
+    const done = editorReducer(saving, { type: "SAVE_SUCCEEDED", fields, deletedFieldIds: [] });
+    const refresh = { type: "LOAD_FORM" as const, form, fields: [...fields] };
+    const refreshed = editorReducer(done, refresh);
+    expect(editorReducer(refreshed, { type: "UNDO" }).fields[0]?.label).toBe("a");
+
+    const newer = edit(done, "Full name");
+    const updated = editorReducer(newer, { ...refresh, form: { ...form, status: "published" } });
+    expect(updated.fields[0]?.label).toBe("Full name");
+    expect(updated.form?.status).toBe("published");
+    expect(getFieldSaveStatus(updated)).toBe("saving");
+
+    const reset = editorReducer(updated, { type: "SET_FORM", form, fields: [field("c")] });
+    expect(reset.fields.map((f) => f.id)).toEqual(["c"]);
+    expect(getFieldSaveStatus(reset)).toBe("saved");
   });
 
   it("retains pending deletions when the save fails", () => {

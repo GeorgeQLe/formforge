@@ -2,9 +2,11 @@
 
 import { use, useState } from "react";
 import Link from "next/link";
+import { useIsMutating } from "@tanstack/react-query";
+import { getMutationKey } from "@trpc/react-query";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
-import { EditorProvider, useEditor } from "@/components/form-editor/editor-provider";
+import { EditorProvider, getFieldSaveStatus, useEditor } from "@/components/form-editor/editor-provider";
 import { FieldPalette } from "@/components/form-editor/field-palette";
 import { EditorCanvas } from "@/components/form-editor/editor-canvas";
 import { FieldProperties } from "@/components/form-editor/field-properties";
@@ -23,7 +25,7 @@ import {
 import { useToast } from "@/components/ui/toast";
 
 function EditorTopBar() {
-  const { state, dispatch } = useEditor();
+  const { state, dispatch, saveForm } = useEditor();
   const { toast } = useToast();
   const [isPreview, setIsPreview] = useState(false);
   const [regenerateOpen, setRegenerateOpen] = useState(false);
@@ -34,6 +36,10 @@ function EditorTopBar() {
   const updateFormMutation = trpc.form.update.useMutation();
   const publishMutation = trpc.form.publish.useMutation();
   const regenerateMutation = trpc.form.regenerateWithAI.useMutation();
+  const creatingFields = useIsMutating({ mutationKey: getMutationKey(trpc.field.create) });
+  const saveStatus = getFieldSaveStatus(state, creatingFields > 0);
+  const busy = saveStatus !== "saved" || updateFormMutation.isPending ||
+    publishMutation.isPending || regenerateMutation.isPending;
 
   if (!state.form) return null;
 
@@ -50,9 +56,10 @@ function EditorTopBar() {
   };
 
   const handlePublish = async () => {
-    if (!state.form) return;
+    if (!state.form || busy) return;
     try {
-      await publishMutation.mutateAsync({ id: state.form.id });
+      const published = await publishMutation.mutateAsync({ id: state.form.id });
+      utils.form.getById.setData({ id: state.form.id }, published);
       toast({
         title: "Form published!",
         description: "Your form is now live and accepting responses.",
@@ -68,7 +75,7 @@ function EditorTopBar() {
   };
 
   const handleRegenerate = async () => {
-    if (!state.form || !regeneratePrompt.trim() || !replaceConfirmed) return;
+    if (!state.form || busy || !regeneratePrompt.trim() || !replaceConfirmed) return;
 
     try {
       const result = await regenerateMutation.mutateAsync({
@@ -149,8 +156,16 @@ function EditorTopBar() {
           >
             {state.form.status}
           </Badge>
-          {state.isDirty && (
-            <span className="text-xs text-gray-400">Saving...</span>
+          {saveStatus === "failed" && (
+            <span role="alert" className="flex items-center gap-2 text-xs text-red-700">
+              Changes not saved.
+              <Button type="button" size="sm" variant="outline" onClick={saveForm}>
+                Retry save
+              </Button>
+            </span>
+          )}
+          {saveStatus === "saving" && (
+            <span role="status" className="text-xs text-gray-500">Saving...</span>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -172,7 +187,7 @@ function EditorTopBar() {
             </svg>
             Preview
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setRegenerateOpen(true)}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => setRegenerateOpen(true)}>
             <Sparkles className="w-4 h-4 mr-1" />
             Regenerate
           </Button>
@@ -190,7 +205,7 @@ function EditorTopBar() {
             </Button>
           </Link>
           {state.form.status === "draft" && (
-            <Button size="sm" onClick={handlePublish}>
+            <Button size="sm" disabled={busy} onClick={handlePublish}>
               Publish
             </Button>
           )}
@@ -241,9 +256,7 @@ function EditorTopBar() {
               </Button>
               <Button
                 onClick={handleRegenerate}
-                disabled={
-                  regenerateMutation.isPending || !regeneratePrompt.trim() || !replaceConfirmed
-                }
+                disabled={busy || !regeneratePrompt.trim() || !replaceConfirmed}
               >
                 {regenerateMutation.isPending ? (
                   <>
@@ -273,7 +286,7 @@ export default function FormEditorPage({
   const { id } = use(params);
 
   return (
-    <EditorProvider formId={id}>
+    <EditorProvider key={id} formId={id}>
       <div className="flex flex-col h-screen -m-8 -mx-6">
         <EditorTopBar />
       </div>

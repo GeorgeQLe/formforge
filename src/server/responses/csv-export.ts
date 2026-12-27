@@ -12,7 +12,8 @@ export type CsvExportResponse = {
 
 export type CsvExportFieldResponse = {
   responseId: string;
-  fieldId: string;
+  fieldId: string | null; // null when the field has been deleted
+  fieldLabelSnapshot: string;
   value: string | null;
 };
 
@@ -46,6 +47,10 @@ export function escapeCsvValue(value: string) {
   return cell;
 }
 
+function deletedKey(label: string) {
+  return `deleted:${label}`;
+}
+
 export function buildResponsesCsv({
   fields,
   responses,
@@ -57,15 +62,35 @@ export function buildResponsesCsv({
   fieldResponses: CsvExportFieldResponse[];
   truncated: boolean;
 }) {
-  const headers = [...BASE_HEADERS, ...fields.map((field) => field.label)];
+  // Answers to deleted fields get their own columns after the current fields.
+  const deletedLabels = new Set<string>();
   const valuesByResponseId = new Map<string, Map<string, string>>();
 
   for (const fieldResponse of fieldResponses) {
     const values =
       valuesByResponseId.get(fieldResponse.responseId) ?? new Map<string, string>();
-    values.set(fieldResponse.fieldId, fieldResponse.value ?? "");
+    if (fieldResponse.fieldId === null) {
+      const label = fieldResponse.fieldLabelSnapshot;
+      const key = deletedKey(label);
+      const earlier = values.get(key);
+      const value = fieldResponse.value ?? "";
+      deletedLabels.add(label);
+      values.set(key, earlier === undefined ? value : `${earlier}; ${value}`);
+    } else {
+      values.set(fieldResponse.fieldId, fieldResponse.value ?? "");
+    }
     valuesByResponseId.set(fieldResponse.responseId, values);
   }
+
+  const headers = [
+    ...BASE_HEADERS,
+    ...fields.map((field) => field.label),
+    ...[...deletedLabels].map((label) => `${label} (deleted field)`),
+  ];
+  const valueKeys = [
+    ...fields.map((field) => field.id),
+    ...[...deletedLabels].map(deletedKey),
+  ];
 
   const rows = responses.map((response) => {
     const values = valuesByResponseId.get(response.id) ?? new Map<string, string>();
@@ -75,7 +100,7 @@ export function buildResponsesCsv({
       response.status,
       response.submittedAt.toISOString(),
       String(response.completionTime ?? ""),
-      ...fields.map((field) => values.get(field.id) ?? ""),
+      ...valueKeys.map((key) => values.get(key) ?? ""),
     ];
   });
 

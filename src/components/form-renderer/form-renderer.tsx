@@ -11,8 +11,8 @@ import {
 } from "@/lib/field-types";
 import { resolveLocale, t, type Locale } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
+import type { PublicForm } from "@/server/forms/public-form";
 import type {
-  forms,
   formFields,
   FieldOption,
   FieldValidation,
@@ -70,7 +70,7 @@ const FIELD_COMPONENTS: Record<string, ComponentType<FieldComponentProps>> = {
 // ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
-type FormData = typeof forms.$inferSelect;
+type FormData = PublicForm;
 type FieldData = typeof formFields.$inferSelect | FormVersionFieldSnapshot;
 
 interface FormRendererProps {

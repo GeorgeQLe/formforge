@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetRateLimitStore } from "@/server/security/rate-limit";
 import { POST } from "../[slug]/route";
 
 const { dbMocks, turnstileMocks, emailMocks } = vi.hoisted(() => ({
@@ -105,6 +106,7 @@ async function submit(body: Record<string, unknown>) {
 
 describe("submit response settings", () => {
   beforeEach(() => {
+    resetRateLimitStore();
     vi.useRealTimers();
     vi.clearAllMocks();
     turnstileMocks.getTurnstileToken.mockReturnValue("token");
@@ -301,5 +303,79 @@ describe("submit response settings", () => {
     expect(response.status).toBe(400);
     expect(payload).toEqual({ error: "This form is closed" });
     expect(dbMocks.insert).not.toHaveBeenCalled();
+  });
+
+  describe("when the respondent opened the form before the latest publish", () => {
+    const latestVersion = (settings: Record<string, unknown>) => ({
+      ...publishedVersion,
+      id: "version-2",
+      versionNumber: 2,
+      settings,
+    });
+
+    it("applies the response limit from the latest version", async () => {
+      dbMocks.select
+        .mockReturnValueOnce(chainReturning([publishedForm]))
+        .mockReturnValueOnce(chainReturning([latestVersion({ responseLimit: 2 })]))
+        .mockReturnValueOnce(chainReturning([publishedVersion]))
+        .mockReturnValueOnce(whereReturning([{ total: 2 }]));
+
+      const response = await submit({
+        _turnstileToken: "token",
+        _formVersionId: "version-1",
+        "field-1": "Ada Lovelace",
+      });
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "This form has reached its response limit",
+      });
+      expect(dbMocks.insert).not.toHaveBeenCalled();
+    });
+
+    it("applies the close date from the latest version", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-05-19T12:00:00.000Z"));
+      dbMocks.select
+        .mockReturnValueOnce(chainReturning([publishedForm]))
+        .mockReturnValueOnce(
+          chainReturning([latestVersion({ closeDate: "2026-05-18T12:00:00.000Z" })])
+        )
+        .mockReturnValueOnce(chainReturning([publishedVersion]));
+
+      const response = await submit({
+        _turnstileToken: "token",
+        _formVersionId: "version-1",
+        "field-1": "Ada Lovelace",
+      });
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "This form is closed" });
+      expect(dbMocks.insert).not.toHaveBeenCalled();
+    });
+
+    it("still stores the answers against the version that was submitted", async () => {
+      dbMocks.select
+        .mockReturnValueOnce(chainReturning([publishedForm]))
+        .mockReturnValueOnce(chainReturning([latestVersion({ successMessage: "Thanks" })]))
+        .mockReturnValueOnce(chainReturning([publishedVersion]));
+      dbMocks.insert
+        .mockReturnValueOnce(insertReturning([{ id: "response-1" }]))
+        .mockReturnValueOnce(insertValuesOnly());
+
+      const response = await submit({
+        _turnstileToken: "token",
+        _formVersionId: "version-1",
+        "field-1": "Ada Lovelace",
+      });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ message: "Thanks" });
+      expect(dbMocks.insert.mock.results[0]!.value.values).toHaveBeenCalledWith({
+        formId: "form-1",
+        formVersionId: "version-1",
+        completionTime: null,
+      });
+    });
   });
 });

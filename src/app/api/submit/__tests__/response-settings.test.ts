@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "../[slug]/route";
 
-const { dbMocks, turnstileMocks, emailMocks } = vi.hoisted(() => ({
+const { dbMocks, currentFields, turnstileMocks, emailMocks } = vi.hoisted(() => ({
   dbMocks: {
     select: vi.fn(),
     insert: vi.fn(),
   },
+  currentFields: { value: [] as { id: string }[] },
   turnstileMocks: {
     getTurnstileToken: vi.fn(),
     verifyTurnstileToken: vi.fn(),
@@ -16,7 +17,18 @@ const { dbMocks, turnstileMocks, emailMocks } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/server/db", () => ({
-  db: dbMocks,
+  db: {
+    select: dbMocks.select,
+    transaction: (run: (tx: unknown) => unknown) =>
+      run({
+        insert: dbMocks.insert,
+        select: () => ({
+          from: vi.fn().mockReturnThis(),
+          where: vi.fn().mockReturnThis(),
+          for: vi.fn().mockResolvedValue(currentFields.value),
+        }),
+      }),
+  },
 }));
 
 vi.mock("@/server/security/turnstile", () => turnstileMocks);
@@ -107,6 +119,7 @@ describe("submit response settings", () => {
   beforeEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    currentFields.value = [{ id: "field-1" }, { id: "field-version-1" }];
     turnstileMocks.getTurnstileToken.mockReturnValue("token");
     turnstileMocks.verifyTurnstileToken.mockResolvedValue(true);
   });
@@ -172,6 +185,31 @@ describe("submit response settings", () => {
         responseId: "response-1",
         fieldId: "field-version-1",
         fieldLabelSnapshot: "Versioned name",
+        value: "Ada Lovelace",
+      },
+    ]);
+  });
+
+  it("keeps an answer without a field reference when the field was deleted", async () => {
+    currentFields.value = [];
+    dbMocks.select
+      .mockReturnValueOnce(chainReturning([publishedForm]))
+      .mockReturnValueOnce(chainReturning([publishedVersion]));
+    dbMocks.insert
+      .mockReturnValueOnce(insertReturning([{ id: "response-1" }]))
+      .mockReturnValueOnce(insertValuesOnly());
+
+    const response = await submit({
+      _turnstileToken: "token",
+      "field-1": "Ada Lovelace",
+    });
+
+    expect(response.status).toBe(200);
+    expect(dbMocks.insert.mock.results[1]!.value.values).toHaveBeenCalledWith([
+      {
+        responseId: "response-1",
+        fieldId: null,
+        fieldLabelSnapshot: "Name",
         value: "Ada Lovelace",
       },
     ]);

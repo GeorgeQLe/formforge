@@ -48,11 +48,13 @@ describe("response CSV export", () => {
         {
           responseId: "response-1",
           fieldId: "field-1",
+          fieldLabelSnapshot: "Name",
           value: "Ada Lovelace",
         },
         {
           responseId: "response-1",
           fieldId: "field-2",
+          fieldLabelSnapshot: "Notes",
           value: 'comma, quote " and newline\nkept',
         },
       ],
@@ -66,6 +68,30 @@ describe("response CSV export", () => {
       ].join("\n")
     );
     expect(result.truncated).toBe(false);
+  });
+
+  it("exports answers to deleted fields under their saved label", () => {
+    const base = { status: "new", submittedAt, completionTime: null };
+    const result = buildResponsesCsv({
+      fields: [{ id: "field-1", label: "Name" }],
+      responses: [
+        { id: "response-1", ...base },
+        { id: "response-2", ...base },
+      ],
+      fieldResponses: [
+        { responseId: "response-1", fieldId: "field-1", fieldLabelSnapshot: "Name", value: "Ada" },
+        { responseId: "response-1", fieldId: null, fieldLabelSnapshot: "Budget", value: "10" },
+        { responseId: "response-1", fieldId: null, fieldLabelSnapshot: "Budget", value: "20" },
+        { responseId: "response-2", fieldId: "field-1", fieldLabelSnapshot: "Name", value: "Grace" },
+      ],
+      truncated: false,
+    });
+
+    expect(result.csv.split("\n")).toEqual([
+      "Response ID,Status,Submitted At,Completion Time (s),Name,Budget (deleted field)",
+      "response-1,new,2026-05-18T15:30:00.000Z,,Ada,10; 20",
+      "response-2,new,2026-05-18T15:30:00.000Z,,Grace,",
+    ]);
   });
 
   it("preserves truncation metadata from the export query", () => {

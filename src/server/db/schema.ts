@@ -216,9 +216,8 @@ export const fieldResponses = pgTable("field_responses", {
   responseId: uuid("response_id")
     .references(() => formResponses.id, { onDelete: "cascade" })
     .notNull(),
-  fieldId: uuid("field_id")
-    .references(() => formFields.id, { onDelete: "set null" })
-    .notNull(),
+  // Null once the field is deleted; fieldLabelSnapshot still names the answer.
+  fieldId: uuid("field_id").references(() => formFields.id, { onDelete: "set null" }),
   fieldLabelSnapshot: text("field_label_snapshot").notNull(),
   value: text("value"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
